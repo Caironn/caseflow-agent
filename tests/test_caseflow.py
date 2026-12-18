@@ -7,6 +7,7 @@ from caseflow import (
     ModelResponseError,
     ToolExecutionError,
     execute_tool,
+    format_provider_error,
     run_investigation,
 )
 
@@ -138,3 +139,23 @@ def test_investigation_rejects_malformed_model_output_and_tool_calls():
     )
     with pytest.raises(ToolExecutionError, match="must be an object"):
         run_investigation("CF-1042", "", malformed_tool_call)
+
+
+def test_provider_errors_explain_api_failures_and_redact_keys():
+    invalid_model = SimpleNamespace(
+        code=404,
+        status="NOT_FOUND",
+        message="models/example-model is not found",
+    )
+    timeout = TimeoutError("request timed out")
+    leaked_key = SimpleNamespace(
+        code=403,
+        status="PERMISSION_DENIED",
+        message="invalid key AIza123456789012345678901234567890123",
+    )
+
+    assert "HTTP 404, not_found" in format_provider_error(invalid_model)
+    assert "models/example-model is not found" in format_provider_error(invalid_model)
+    assert "within 30 seconds" in format_provider_error(timeout)
+    assert "AIza123456789012345678901234567890123" not in format_provider_error(leaked_key)
+    assert "[redacted API key]" in format_provider_error(leaked_key)

@@ -42,5 +42,6 @@ python -m pytest
 - Gemini may request only three read-only local tools: case details, transaction summaries, and policy notes.
 - The app runs each request, shows the tool call and result, and asks Gemini for a JSON draft with evidence IDs and follow-up questions.
 - The app checks that every cited ID came from the tool results. A human must review the draft and supporting evidence.
+- Gemini requests have a 30-second timeout, are not automatically retried, and show provider error details (with API-key patterns redacted) to make failures easier to diagnose.
 
 The Gemini model is configured in `caseflow.py`. The API key is read from `GEMINI_API_KEY`; the key is never displayed or written by the app.

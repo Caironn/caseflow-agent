@@ -14,7 +14,9 @@ from caseflow import (
     CaseflowError,
     GEMINI_TOOLS,
     MODEL_NAME,
+    REQUEST_TIMEOUT_MS,
     SYSTEM_INSTRUCTION,
+    format_provider_error,
     run_investigation,
 )
 
@@ -25,27 +27,7 @@ load_dotenv()
 def _friendly_error(error: Exception) -> str:
     if isinstance(error, CaseflowError):
         return str(error)
-    status_code = getattr(error, "status_code", None)
-    message = str(error).lower()
-    if status_code == 429 or any(
-        marker in message
-        for marker in ("resource_exhausted", "rate limit", "quota", "429")
-    ):
-        return (
-            "Gemini's free-tier quota or rate limit was reached. Wait and try again, "
-            "or check the current quota for your Google AI Studio project."
-        )
-    if status_code in (401, 403) or any(
-        marker in message for marker in ("api key", "permission denied", "unauthenticated")
-    ):
-        return (
-            "Gemini did not accept the API credentials. Check GEMINI_API_KEY in your "
-            "local .env file and confirm the key is enabled in Google AI Studio."
-        )
-    return (
-        "The Gemini request could not be completed. Check your connection and API "
-        "configuration, then try again."
-    )
+    return format_provider_error(error)
 
 
 def _render_json(value: Any) -> None:
@@ -100,7 +82,13 @@ if run_clicked:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    timeout=REQUEST_TIMEOUT_MS,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
 
             def generate_content(contents: list[dict[str, Any]]) -> Any:
                 return client.models.generate_content(
@@ -110,6 +98,7 @@ if run_clicked:
                         system_instruction=SYSTEM_INSTRUCTION,
                         tools=GEMINI_TOOLS,
                         temperature=0.2,
+                        max_output_tokens=512,
                     ),
                 )
 
