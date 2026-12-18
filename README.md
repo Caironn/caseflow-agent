@@ -1,6 +1,6 @@
 # Caseflow: agentic case review demo
 
-A small portfolio demo of a human-reviewed investigation assistant built with Python, Streamlit, and Google's Gemini API. Gemini can call a few read-only tools to inspect fictional case records, transaction summaries, and policy notes. It returns an evidence-linked draft and follow-up questions for a person to review.
+A small portfolio demo of a human-reviewed investigation assistant built with Python, Streamlit, and Google's Gemini API. Gemini can call read-only tools to inspect fictional case records, transaction summaries, policy notes, case timelines, and documented evidence gaps. The synthetic scenarios cover delivery, billing, refunds, and account access. It returns an evidence-linked draft and follow-up questions for a person to review.
 
 **This is a demo, not a decision system.** It uses synthetic data only. It does not determine outcomes, modify records, or contact anyone. Never add employer, customer, or personal data.
 
@@ -39,7 +39,7 @@ python -m pytest
 ## How it works
 
 - The app sends a selected synthetic case and the user's investigation question to Gemini.
-- Gemini may request only three read-only local tools: case details, transaction summaries, and policy notes.
+- Gemini may request only read-only local tools: case details, transaction summaries, policy notes, case timelines, and documented missing-evidence records.
 - The app runs each request, shows the tool call and result, and asks Gemini for a JSON draft with evidence IDs and follow-up questions.
 - The app checks that every cited ID came from the tool results. A human must review the draft and supporting evidence.
 - Gemini requests have a 30-second timeout, are not automatically retried, and show provider error details (with API-key patterns redacted) to make failures easier to diagnose.
