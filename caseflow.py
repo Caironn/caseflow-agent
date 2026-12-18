@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -10,7 +11,8 @@ from case_data import CASES
 
 
 MODEL_NAME = "gemini-4-hydrogen"
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 2
+REQUEST_TIMEOUT_MS = 30_000
 
 SYSTEM_INSTRUCTION = """You are a careful assistant for a fictional case-review demo.
 Use only the supplied read-only tools for case facts. Never invent evidence, make
@@ -66,6 +68,47 @@ class ToolExecutionError(CaseflowError):
 
 class ModelResponseError(CaseflowError):
     """Raised when a model response cannot be safely used."""
+
+
+def format_provider_error(error: Exception) -> str:
+    status_code = getattr(error, "code", None) or getattr(error, "status_code", None)
+    provider_status = str(getattr(error, "status", "") or "").lower()
+    message = getattr(error, "message", None) or str(error)
+    detail = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[redacted API key]", str(message))
+    detail = " ".join(detail.split())[:400]
+    error_name = type(error).__name__
+
+    if status_code == 429 or any(
+        marker in provider_status + " " + detail.lower()
+        for marker in ("resource_exhausted", "rate limit", "quota", "429")
+    ):
+        return (
+            "Gemini's free-tier quota or rate limit was reached. Wait and try again, "
+            "or check your Google AI Studio quota. "
+            f"Details ({error_name}): {detail}"
+        )
+    if status_code in (401, 403) or any(
+        marker in provider_status + " " + detail.lower()
+        for marker in ("api key", "permission denied", "unauthenticated", "unauthorized")
+    ):
+        return (
+            "Gemini did not accept the API credentials. Check GEMINI_API_KEY and "
+            "confirm the key is enabled in Google AI Studio. "
+            f"Details ({error_name}): {detail}"
+        )
+    if "timeout" in error_name.lower() or "timed out" in detail.lower():
+        return (
+            f"Gemini did not respond within {REQUEST_TIMEOUT_MS // 1000} seconds. "
+            "Check model availability and network connectivity, then try again. "
+            f"Details ({error_name}): {detail}"
+        )
+
+    status_detail = ""
+    if status_code is not None:
+        status_detail = f", HTTP {status_code}"
+    if provider_status:
+        status_detail += f", {provider_status}"
+    return f"Gemini request failed{status_detail} ({error_name}). Details: {detail}"
 
 
 def _case_for_tool(case_id: str, selected_case_id: str) -> dict[str, Any]:
