@@ -53,6 +53,24 @@ TOOL_DECLARATIONS = [
             "required": ["case_id"],
         },
     },
+    {
+        "name": "get_case_timeline",
+        "description": "Read a chronological timeline of the selected fictional case and its cited records.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"case_id": {"type": "STRING"}},
+            "required": ["case_id"],
+        },
+    },
+    {
+        "name": "identify_missing_evidence",
+        "description": "Read documented evidence gaps for the selected fictional case and the records that support each gap.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"case_id": {"type": "STRING"}},
+            "required": ["case_id"],
+        },
+    },
 ]
 
 GEMINI_TOOLS = [{"function_declarations": TOOL_DECLARATIONS}]
@@ -150,7 +168,68 @@ def execute_tool(name: str, arguments: Any, selected_case_id: str) -> dict[str, 
                 for transaction in case["transactions"]
             ],
         }
-    return {"evidence": [case["policy"]]}
+    if name == "get_policy_note":
+        return {"evidence": [case["policy"]]}
+    if name == "get_case_timeline":
+        evidence = [
+            {
+                "id": case["case_evidence"]["id"],
+                "source": case["case_evidence"]["source"],
+                "details": case["case_evidence"]["details"],
+            }
+        ]
+        events = [
+            {
+                "date": case["case"]["opened"],
+                "evidence_id": case["case_evidence"]["id"],
+                "summary": case["case_evidence"]["details"],
+            }
+        ]
+        evidence.extend(
+            {
+                "id": transaction["id"],
+                "source": "Fictional transaction record",
+                "details": f"{transaction['type']}. {transaction['detail']}",
+            }
+            for transaction in case["transactions"]
+        )
+        events.extend(
+            {
+                "date": transaction["date"],
+                "evidence_id": transaction["id"],
+                "summary": f"{transaction['type']}. {transaction['detail']}",
+            }
+            for transaction in case["transactions"]
+        )
+        events.sort(key=lambda event: event["date"])
+        return {"case_id": case_id, "events": events, "evidence": evidence}
+    if name == "identify_missing_evidence":
+        evidence_by_id = {
+            case["case_evidence"]["id"]: case["case_evidence"],
+            **{
+                transaction["id"]: {
+                    "id": transaction["id"],
+                    "source": "Fictional transaction record",
+                    "details": transaction["detail"],
+                }
+                for transaction in case["transactions"]
+            },
+        }
+        gaps = case["evidence_gaps"]
+        supporting_ids = {
+            evidence_id
+            for gap in gaps
+            for evidence_id in gap["evidence_ids"]
+        }
+        return {
+            "case_id": case_id,
+            "gaps": gaps,
+            "evidence": [
+                evidence_by_id[evidence_id]
+                for evidence_id in sorted(supporting_ids)
+            ],
+        }
+    raise ToolExecutionError(f"Tool request is not implemented: {name}.")
 
 
 def _read_function_calls(response: Any) -> list[Any]:

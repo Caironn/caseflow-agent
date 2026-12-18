@@ -6,6 +6,7 @@ from google.genai import types
 
 from caseflow import (
     ModelResponseError,
+    TOOL_DECLARATIONS,
     ToolExecutionError,
     execute_tool,
     format_provider_error,
@@ -59,6 +60,54 @@ def test_read_only_tools_return_synthetic_evidence():
         "TX-1042-B",
     ]
     assert policy["evidence"][0]["id"] == "POLICY-DELIVERY"
+
+
+def test_timeline_and_missing_evidence_tools_return_linked_synthetic_records():
+    case_ids = ("CF-1042", "CF-2097", "CF-3186", "CF-4275")
+    declared_tools = {declaration["name"] for declaration in TOOL_DECLARATIONS}
+    assert {"get_case_timeline", "identify_missing_evidence"} <= declared_tools
+
+    for case_id in case_ids:
+        timeline = execute_tool("get_case_timeline", {"case_id": case_id}, case_id)
+        timeline_evidence_ids = {item["id"] for item in timeline["evidence"]}
+        assert [event["date"] for event in timeline["events"]] == sorted(
+            event["date"] for event in timeline["events"]
+        )
+        assert {
+            event["evidence_id"] for event in timeline["events"]
+        } <= timeline_evidence_ids
+
+        missing = execute_tool(
+            "identify_missing_evidence", {"case_id": case_id}, case_id
+        )
+        supporting_evidence_ids = {item["id"] for item in missing["evidence"]}
+        assert missing["gaps"]
+        assert all(
+            evidence_id in supporting_evidence_ids
+            for gap in missing["gaps"]
+            for evidence_id in gap["evidence_ids"]
+        )
+
+
+def test_missing_evidence_tool_supports_validated_findings():
+    call = SimpleNamespace(
+        name="identify_missing_evidence", args={"case_id": "CF-3186"}
+    )
+    report = {
+        "findings": [
+            {
+                "text": "The refund is marked initiated, but no provider posting reference is present.",
+                "evidence_ids": ["TX-3186-B"],
+            }
+        ],
+        "follow_up_questions": ["Is a provider posting reference available?"],
+    }
+    model = FakeModel([_function_response([call]), _final_response(report)])
+
+    result = run_investigation("CF-3186", "What evidence is missing?", model)
+
+    assert result["report"]["findings"][0]["evidence_ids"] == ["TX-3186-B"]
+    assert {item["id"] for item in result["evidence"]} == {"TX-3186-B"}
 
 
 def test_tool_rejects_case_switching_and_malformed_arguments():
