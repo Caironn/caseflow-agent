@@ -162,6 +162,20 @@ def _read_function_calls(response: Any) -> list[Any]:
     return list(calls)
 
 
+def _serialize_model_content(response: Any) -> dict[str, Any]:
+    candidates = getattr(response, "candidates", None)
+    if not isinstance(candidates, (list, tuple)) or not candidates:
+        raise ModelResponseError("Gemini returned a function call without candidate content.")
+    content = getattr(candidates[0], "content", None)
+    serialize = getattr(content, "model_dump", None)
+    if not callable(serialize):
+        raise ModelResponseError("Gemini returned invalid candidate content for a function call.")
+    serialized = serialize(mode="json", by_alias=True, exclude_none=True)
+    if not isinstance(serialized, dict):
+        raise ModelResponseError("Gemini returned invalid candidate content for a function call.")
+    return serialized
+
+
 def _response_text(response: Any) -> str:
     text = getattr(response, "text", None)
     if not isinstance(text, str) or not text.strip():
@@ -283,18 +297,14 @@ def run_investigation(
                 "Gemini exceeded the allowed number of read-only tool rounds."
             )
 
-        model_parts: list[dict[str, Any]] = []
         parsed_calls: list[tuple[str, Any]] = []
         for call in calls:
             name = getattr(call, "name", None)
             arguments = getattr(call, "args", None)
             if not isinstance(name, str) or not name:
                 raise ModelResponseError("Gemini returned an unnamed tool call.")
-            model_parts.append(
-                {"function_call": {"name": name, "args": arguments or {}}}
-            )
             parsed_calls.append((name, arguments))
-        contents.append({"role": "model", "parts": model_parts})
+        contents.append(_serialize_model_content(response))
 
         for name, arguments in parsed_calls:
             result = execute_tool(name, arguments, case_id)

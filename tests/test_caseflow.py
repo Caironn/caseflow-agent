@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from google.genai import types
 
 from caseflow import (
     ModelResponseError,
@@ -27,6 +28,22 @@ class FakeModel:
     def __call__(self, contents):
         self.contents.append(contents)
         return next(self.responses)
+
+
+def _function_response(calls, *, thought_signature=None, parts=None):
+    if parts is None:
+        parts = [
+            types.Part(
+                function_call=types.FunctionCall(name=call.name, args=call.args),
+                thought_signature=thought_signature,
+            )
+            for call in calls
+        ]
+    return SimpleNamespace(
+        function_calls=calls,
+        candidates=[SimpleNamespace(content=types.Content(role="model", parts=parts))],
+        text=None,
+    )
 
 
 def test_read_only_tools_return_synthetic_evidence():
@@ -61,19 +78,15 @@ def test_investigation_runs_tools_and_checks_evidence_citations():
         ],
         "follow_up_questions": ["Can the carrier provide the delivery location?"],
     }
+    case_details_call = SimpleNamespace(
+        name="get_case_details", args={"case_id": "CF-1042"}
+    )
+    transactions_call = SimpleNamespace(
+        name="summarize_transactions", args={"case_id": "CF-1042"}
+    )
     model = FakeModel(
         [
-            SimpleNamespace(
-                function_calls=[
-                    SimpleNamespace(
-                        name="get_case_details", args={"case_id": "CF-1042"}
-                    ),
-                    SimpleNamespace(
-                        name="summarize_transactions", args={"case_id": "CF-1042"}
-                    ),
-                ],
-                text=None,
-            ),
+            _function_response([case_details_call, transactions_call]),
             _final_response(report),
         ]
     )
@@ -96,16 +109,47 @@ def test_investigation_runs_tools_and_checks_evidence_citations():
     assert result["report"]["findings"] == report["findings"]
 
 
-def test_investigation_rejects_uncited_or_unknown_evidence():
+def test_function_call_replay_preserves_thought_signature():
+    signature = b"opaque-response-signature"
+    call = SimpleNamespace(name="get_case_details", args={"case_id": "CF-1042"})
+    report = {
+        "findings": [
+            {"text": "The intake is recorded.", "evidence_ids": ["CASE-1042"]}
+        ],
+        "follow_up_questions": [],
+    }
     model = FakeModel(
         [
-            SimpleNamespace(
-                function_calls=[
-                    SimpleNamespace(
-                        name="get_case_details", args={"case_id": "CF-1042"}
+            _function_response([call], thought_signature=signature),
+            _final_response(report),
+        ]
+    )
+
+    run_investigation("CF-1042", "", model)
+
+    replayed_content = model.contents[1][1]
+    assert "thoughtSignature" in replayed_content["parts"][0]
+    assert (
+        types.Content.model_validate(replayed_content)
+        .parts[0]
+        .thought_signature
+        == signature
+    )
+
+
+def test_investigation_rejects_uncited_or_unknown_evidence():
+    call = SimpleNamespace(name="get_case_details", args={"case_id": "CF-1042"})
+    model = FakeModel(
+        [
+            _function_response(
+                [call],
+                parts=[
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            name="get_case_details", args={"case_id": "CF-1042"}
+                        )
                     )
                 ],
-                text=None,
             ),
             _final_response(
                 {
@@ -129,11 +173,15 @@ def test_investigation_rejects_malformed_model_output_and_tool_calls():
 
     malformed_tool_call = FakeModel(
         [
-            SimpleNamespace(
-                function_calls=[
-                    SimpleNamespace(name="get_case_details", args="not an object")
+            _function_response(
+                [SimpleNamespace(name="get_case_details", args="not an object")],
+                parts=[
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            name="get_case_details", args={"case_id": "CF-1042"}
+                        )
+                    )
                 ],
-                text=None,
             )
         ]
     )
