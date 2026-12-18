@@ -1,0 +1,140 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from caseflow import (
+    ModelResponseError,
+    ToolExecutionError,
+    execute_tool,
+    run_investigation,
+)
+
+
+def _final_response(report):
+    return SimpleNamespace(
+        function_calls=None,
+        text=json.dumps(report),
+    )
+
+
+class FakeModel:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.contents = []
+
+    def __call__(self, contents):
+        self.contents.append(contents)
+        return next(self.responses)
+
+
+def test_read_only_tools_return_synthetic_evidence():
+    case_details = execute_tool("get_case_details", {"case_id": "CF-1042"}, "CF-1042")
+    transactions = execute_tool(
+        "summarize_transactions", {"case_id": "CF-1042"}, "CF-1042"
+    )
+    policy = execute_tool("get_policy_note", {"case_id": "CF-1042"}, "CF-1042")
+
+    assert case_details["evidence"][0]["id"] == "CASE-1042"
+    assert [row["id"] for row in transactions["evidence"]] == [
+        "TX-1042-A",
+        "TX-1042-B",
+    ]
+    assert policy["evidence"][0]["id"] == "POLICY-DELIVERY"
+
+
+def test_tool_rejects_case_switching_and_malformed_arguments():
+    with pytest.raises(ToolExecutionError, match="selected case"):
+        execute_tool("get_case_details", {"case_id": "CF-2097"}, "CF-1042")
+    with pytest.raises(ToolExecutionError, match="string case_id"):
+        execute_tool("get_case_details", {"case_id": 1042}, "CF-1042")
+
+
+def test_investigation_runs_tools_and_checks_evidence_citations():
+    report = {
+        "findings": [
+            {
+                "text": "The intake reports non-receipt, while a delivery scan is recorded.",
+                "evidence_ids": ["CASE-1042", "TX-1042-B"],
+            }
+        ],
+        "follow_up_questions": ["Can the carrier provide the delivery location?"],
+    }
+    model = FakeModel(
+        [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(
+                        name="get_case_details", args={"case_id": "CF-1042"}
+                    ),
+                    SimpleNamespace(
+                        name="summarize_transactions", args={"case_id": "CF-1042"}
+                    ),
+                ],
+                text=None,
+            ),
+            _final_response(report),
+        ]
+    )
+
+    result = run_investigation("CF-1042", "What evidence is available?", model)
+
+    assert [event["tool"] for event in result["tool_events"]] == [
+        "get_case_details",
+        "summarize_transactions",
+    ]
+    assert {item["id"] for item in result["evidence"]} == {
+        "CASE-1042",
+        "TX-1042-A",
+        "TX-1042-B",
+    }
+    function_responses = model.contents[1][-2:]
+    assert all(
+        "function_response" in entry["parts"][0] for entry in function_responses
+    )
+    assert result["report"]["findings"] == report["findings"]
+
+
+def test_investigation_rejects_uncited_or_unknown_evidence():
+    model = FakeModel(
+        [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(
+                        name="get_case_details", args={"case_id": "CF-1042"}
+                    )
+                ],
+                text=None,
+            ),
+            _final_response(
+                {
+                    "findings": [
+                        {"text": "Unsupported claim.", "evidence_ids": ["MADE-UP-ID"]}
+                    ],
+                    "follow_up_questions": [],
+                }
+            ),
+        ]
+    )
+
+    with pytest.raises(ModelResponseError, match="not returned by the tools"):
+        run_investigation("CF-1042", "", model)
+
+
+def test_investigation_rejects_malformed_model_output_and_tool_calls():
+    malformed_json = FakeModel([SimpleNamespace(function_calls=None, text="not JSON")])
+    with pytest.raises(ModelResponseError, match="not valid JSON"):
+        run_investigation("CF-1042", "", malformed_json)
+
+    malformed_tool_call = FakeModel(
+        [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(name="get_case_details", args="not an object")
+                ],
+                text=None,
+            )
+        ]
+    )
+    with pytest.raises(ToolExecutionError, match="must be an object"):
+        run_investigation("CF-1042", "", malformed_tool_call)
