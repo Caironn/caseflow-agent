@@ -4,6 +4,10 @@ A small portfolio demo of a human-reviewed investigation assistant built with Py
 
 **This is a demo, not a decision system.** It uses synthetic data only. It does not determine outcomes, modify records, or contact anyone. Never add employer, customer, or personal data.
 
+## Try the live demo
+
+[Open Caseflow in Streamlit](https://caseflow-agent.streamlit.app/) to try it without installing anything. The online demo uses Gemini and may be subject to availability and rate limits. Use synthetic data only; do not enter sensitive, confidential, employer, customer, or personal information.
+
 ## Run locally
 
 1. Use Python 3.10 or later and create/activate a virtual environment.
